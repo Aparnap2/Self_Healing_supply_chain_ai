@@ -5,7 +5,7 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.utils import timezone
-from backend.core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog
+from backend.core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog, CarrierQuote
 from backend.api.serializers import (
     LocationSerializer,
     LaneSerializer,
@@ -14,6 +14,7 @@ from backend.api.serializers import (
     ReroutePlanSerializer,
     AuditLogSerializer,
     RerouteApprovalSerializer,
+    CarrierQuoteSerializer,
 )
 import structlog
 
@@ -145,3 +146,53 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
         logs = AuditLog.objects.filter(shipment_id=shipment_id)
         return Response(self.get_serializer(logs, many=True).data)
+
+
+class CarrierQuoteViewSet(viewsets.ModelViewSet):
+    """API endpoint for Carrier Quotes."""
+    queryset = CarrierQuote.objects.all()
+    serializer_class = CarrierQuoteSerializer
+    filterset_fields = ["status", "shipment", "carrier_name", "is_recommended"]
+
+    @action(detail=False, methods=["get"])
+    def by_shipment(self, request):
+        """Get all quotes for a specific shipment."""
+        shipment_id = request.query_params.get("shipment_id")
+        if not shipment_id:
+            return Response({"error": "shipment_id required"}, status=400)
+
+        quotes = CarrierQuote.objects.filter(shipment_id=shipment_id)
+        return Response(self.get_serializer(quotes, many=True).data)
+
+    @action(detail=False, methods=["get"])
+    def comparison(self, request):
+        """Get quotes for comparison with recommendation."""
+        shipment_id = request.query_params.get("shipment_id")
+        if not shipment_id:
+            return Response({"error": "shipment_id required"}, status=400)
+
+        quotes = CarrierQuote.objects.filter(shipment_id=shipment_id)
+        recommended = quotes.filter(is_recommended=True).first()
+
+        return Response({
+            "quotes": self.get_serializer(quotes, many=True).data,
+            "recommended_id": str(recommended.id) if recommended else None,
+            "urgency_score": recommended.risk_score if recommended else 0,
+        })
+
+    @action(detail=True, methods=["post"])
+    def select(self, request, pk=None):
+        """Select a quote as the winner."""
+        quote = self.get_object()
+
+        # Mark all other quotes as rejected
+        CarrierQuote.objects.filter(
+            shipment=quote.shipment
+        ).exclude(pk=pk).update(status="rejected", is_recommended=False)
+
+        # Mark selected quote
+        quote.status = "selected"
+        quote.is_recommended = True
+        quote.save()
+
+        return Response(self.get_serializer(quote).data)

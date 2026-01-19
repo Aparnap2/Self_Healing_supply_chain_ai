@@ -122,6 +122,31 @@ export interface AuditLog {
   timestamp: string;
 }
 
+export interface CarrierQuote {
+  id: string;
+  shipment: string;
+  reroute_plan: string | null;
+  carrier_name: string;
+  carrier_type: "express" | "standard" | "economy" | "freight";
+  quote_file_name: string;
+  extracted_price: number;
+  extracted_eta_days: number;
+  currency: string;
+  confidence_score: number;
+  risk_score: number;
+  status: "pending" | "selected" | "rejected" | "expired";
+  is_recommended: boolean;
+  received_at: string;
+  expires_at: string | null;
+  notes: string;
+}
+
+export interface QuoteComparison {
+  quotes: CarrierQuote[];
+  recommended_id: string | null;
+  urgency_score: number;
+}
+
 export interface PaginatedResponse<T> {
   count: number;
   next: string | null;
@@ -182,6 +207,25 @@ export const api = {
     byShipment: (shipmentId: string) =>
       fetchApi<AuditLog[]>(`/audit-logs/by_shipment/`, {
         params: { shipment_id: shipmentId },
+      }),
+  },
+
+  // Carrier Quotes
+  quotes: {
+    list: (params?: { status?: string; shipment?: string }) =>
+      fetchApi<CarrierQuote[]>("/quotes/", { params }),
+    get: (id: string) => fetchApi<CarrierQuote>(`/quotes/${id}/`),
+    byShipment: (shipmentId: string) =>
+      fetchApi<CarrierQuote[]>(`/quotes/by_shipment/`, {
+        params: { shipment_id: shipmentId },
+      }),
+    comparison: (shipmentId: string) =>
+      fetchApi<QuoteComparison>(`/quotes/comparison/`, {
+        params: { shipment_id: shipmentId },
+      }),
+    select: (id: string) =>
+      fetchApi<CarrierQuote>(`/quotes/${id}/select/`, {
+        method: "POST",
       }),
   },
 };

@@ -2,7 +2,7 @@
 Django REST Framework Serializers for Supply Chain API.
 """
 from rest_framework import serializers
-from backend.core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog
+from backend.core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog, CarrierQuote
 
 
 class LocationSerializer(serializers.ModelSerializer):
@@ -135,3 +135,36 @@ class RerouteApprovalSerializer(serializers.Serializer):
     decision = serializers.ChoiceField(choices=["approved", "rejected"])
     decided_by = serializers.CharField(max_length=100, default="human_operator")
     comment = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+
+class CarrierQuoteSerializer(serializers.ModelSerializer):
+    """Serializer for CarrierQuote model."""
+
+    class Meta:
+        model = CarrierQuote
+        fields = [
+            "id",
+            "shipment",
+            "reroute_plan",
+            "carrier_name",
+            "carrier_type",
+            "quote_file_name",
+            "extracted_price",
+            "extracted_eta_days",
+            "currency",
+            "confidence_score",
+            "risk_score",
+            "status",
+            "is_recommended",
+            "received_at",
+            "expires_at",
+            "notes",
+        ]
+        read_only_fields = ["id", "received_at"]
+
+
+class QuoteComparisonSerializer(serializers.Serializer):
+    """Serializer for comparing multiple quotes."""
+    quotes = CarrierQuoteSerializer(many=True)
+    recommended_id = serializers.UUIDField()
+    urgency_score = serializers.IntegerField()

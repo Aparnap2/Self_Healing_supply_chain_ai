@@ -1,6 +1,6 @@
 """
 LangGraph Workflow for Self-Healing Supply Chain.
-Orchestrates: Ingest → Assess → Plan → Gate → Execute
+Orchestrates: Ingest → Assess → Plan → Gate → Logistics → Execute
 """
 from typing import Optional, TypedDict, List, Dict, Any
 from datetime import datetime, timedelta
@@ -10,9 +10,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import interrupt, Command
 import structlog
 
-from backend.core.models import Shipment, RiskEvent, ReroutePlan, AuditLog, Lane
+from backend.core.models import Shipment, RiskEvent, ReroutePlan, AuditLog, Lane, CarrierQuote
 from backend.worker.solver import RoutingSolver
 from backend.worker.agents import RiskNormalizer
+from backend.worker.tools.ocr import parse_quote_pdf, compare_quotes, ParsedQuote
 
 logger = structlog.get_logger(__name__)
 
@@ -23,12 +24,15 @@ class WorkflowState(TypedDict):
     shipment_id: Optional[str]
     tracking_id: Optional[str]
     risks: List[Dict[str, Any]]
+    risk_score: int  # Urgency score (0-100)
     reroute_plan_id: Optional[str]
     plan_status: str  # pending_approval, approved, rejected, applied
     cost_uplift_pct: float
     message: str
     requires_human_approval: bool
-    step: str  # ingest, assess, plan, gate, execute
+    step: str  # ingest, assess, plan, gate, logistics, execute
+    quotes: List[Dict[str, Any]]  # Parsed carrier quotes
+    final_booking: Optional[Dict[str, Any]]  # Selected carrier booking
 
 
 def create_workflow():
@@ -67,24 +71,38 @@ def create_workflow():
         logger.info("assessing_risks", shipment_id=state.get("shipment_id"))
 
         assessed_risks = []
+        risk_score = 0
 
         for risk in state.get("risks", []):
             # Process through risk normalizer (in production, this calls the LLM)
+            severity = risk.get("warning", "").lower()
+            if "storm" in severity or "warning" in severity:
+                base_severity = "high"
+                base_score = 75
+            elif "advisory" in severity:
+                base_severity = "medium"
+                base_score = 50
+            else:
+                base_severity = "low"
+                base_score = 25
+
             assessed_risk = {
                 "type": "weather",
-                "severity": "high" if risk.get("warning") else "low",
+                "severity": base_severity,
                 "confidence": 0.85,
                 "description": risk.get("warning", "No significant risk"),
                 "start_time": datetime.now().isoformat(),
                 "end_time": (datetime.now() + timedelta(hours=24)).isoformat(),
             }
             assessed_risks.append(assessed_risk)
+            risk_score = max(risk_score, base_score)
 
         return {
             **state,
             "risks": assessed_risks,
+            "risk_score": risk_score,
             "step": "plan",
-            "message": f"Assessed {len(assessed_risks)} risk(s)",
+            "message": f"Assessed {len(assessed_risks)} risk(s), urgency: {risk_score}",
         }
 
     def plan_node(state: WorkflowState) -> WorkflowState:
@@ -178,15 +196,152 @@ def create_workflow():
             return {
                 **state,
                 "plan_status": response if response else "pending_approval",
-                "step": "execute",
+                "step": "logistics",
             }
 
         # Auto-approve if no human required
         return {
             **state,
             "plan_status": "approved",
-            "step": "execute",
+            "step": "logistics",
         }
+
+    def logistics_node(state: WorkflowState) -> WorkflowState:
+        """
+        Logistics Execution Node: Find and process carrier quotes.
+
+        After reroute approval, simulates contacting carriers, parses their quotes,
+        and selects the best option based on urgency score.
+        """
+        logger.info(
+            "logistics_execution",
+            shipment_id=state.get("shipment_id"),
+            risk_score=state.get("risk_score", 0),
+        )
+
+        plan_id = state.get("reroute_plan_id")
+        plan_status = state.get("plan_status", "approved")
+        risk_score = state.get("risk_score", 0)
+
+        if plan_status != "approved" or not plan_id:
+            return {
+                **state,
+                "quotes": [],
+                "final_booking": None,
+                "step": "execute",
+                "message": "Plan not approved, skipping logistics",
+            }
+
+        try:
+            plan = ReroutePlan.objects.get(id=plan_id)
+            shipment = plan.shipment
+
+            # Step 1: Simulate receiving quotes from carriers
+            # In production, this would check email/S3 bucket
+            mock_quote_files = [
+                "quote_dhl_expedited.pdf",
+                "quote_maersk_ocean.pdf",
+                "quote_fedex_air.pdf",
+            ]
+
+            # Step 2: Parse each quote using OCR
+            parsed_quotes: List[ParsedQuote] = []
+            for file_name in mock_quote_files:
+                quote = parse_quote_pdf(file_name)
+                parsed_quotes.append(quote)
+                logger.info("ocr.parsed_quote", carrier=quote.carrier_name, price=quote.price)
+
+            # Step 3: Compare and select best quote based on urgency
+            selected_quote, reason = compare_quotes(parsed_quotes, risk_score)
+
+            # Step 4: Save quotes to database
+            db_quotes = []
+            for i, pq in enumerate(parsed_quotes):
+                is_selected = pq.carrier_name == selected_quote.carrier_name
+                db_quote = CarrierQuote.objects.create(
+                    shipment=shipment,
+                    reroute_plan=plan,
+                    carrier_name=pq.carrier_name,
+                    carrier_type=pq.carrier_type,
+                    quote_file_name=mock_quote_files[i],
+                    quote_text=pq.raw_text,
+                    extracted_price=pq.price,
+                    extracted_eta_days=pq.eta_days,
+                    currency=pq.currency,
+                    confidence_score=pq.confidence,
+                    risk_score=risk_score,
+                    status="selected" if is_selected else "pending",
+                    is_recommended=is_selected,
+                    notes=f"Auto-selected: {reason}" if is_selected else None,
+                )
+                db_quotes.append({
+                    "id": str(db_quote.id),
+                    "carrier_name": db_quote.carrier_name,
+                    "carrier_type": db_quote.carrier_type,
+                    "price": float(db_quote.extracted_price),
+                    "eta_days": db_quote.extracted_eta_days,
+                    "is_recommended": db_quote.is_recommended,
+                    "status": db_quote.status,
+                })
+
+            # Step 5: Prepare final booking info
+            final_booking = {
+                "carrier": selected_quote.carrier_name,
+                "carrier_type": selected_quote.carrier_type,
+                "price": selected_quote.price,
+                "eta_days": selected_quote.eta_days,
+                "currency": selected_quote.currency,
+                "reason": reason,
+                "risk_score": risk_score,
+            }
+
+            # Create audit log
+            AuditLog.objects.create(
+                shipment=shipment,
+                reroute_plan=plan,
+                action="reroute_planned",
+                actor="agent",
+                payload={
+                    "quotes_received": len(parsed_quotes),
+                    "selected_carrier": selected_quote.carrier_name,
+                    "selection_reason": reason,
+                    "urgency_score": risk_score,
+                },
+                message=f"Logistics: Booked {selected_quote.carrier_name} - ${selected_quote.price:.2f} ({selected_quote.eta_days} days). {reason}",
+            )
+
+            logger.info(
+                "logistics.completed",
+                selected_carrier=selected_quote.carrier_name,
+                price=selected_quote.price,
+                eta=selected_quote.eta_days,
+            )
+
+            return {
+                **state,
+                "quotes": db_quotes,
+                "final_booking": final_booking,
+                "step": "execute",
+                "message": f"Booked {selected_quote.carrier_name}: ${selected_quote.price:.2f}, ETA {selected_quote.eta_days} days",
+            }
+
+        except ReroutePlan.DoesNotExist:
+            return {
+                **state,
+                "quotes": [],
+                "final_booking": None,
+                "step": "execute",
+                "message": f"Plan not found: {plan_id}",
+            }
+        except Exception as e:
+            logger.error("logistics.error", error=str(e))
+            return {
+                **state,
+                "quotes": [],
+                "final_booking": None,
+                "step": "execute",
+                "message": f"Logistics error: {str(e)}",
+            }
 
     def execute_node(state: WorkflowState) -> WorkflowState:
         """Execution node: Apply the reroute plan."""
@@ -194,6 +349,7 @@ def create_workflow():
 
         plan_id = state.get("reroute_plan_id")
         plan_status = state.get("plan_status", "approved")
+        final_booking = state.get("final_booking")
 
         if plan_status != "approved" or not plan_id:
             return {
@@ -214,20 +370,26 @@ def create_workflow():
                 shipment = plan.shipment
                 shipment.current_plan = plan.new_lanes
                 shipment.status = "rerouted"
+                if final_booking:
+                    shipment.carrier = final_booking.get("carrier", shipment.carrier)
                 shipment.save()
 
-                # Create audit log
+                # Create audit log with booking info
+                audit_payload = {
+                    "original_lanes": plan.original_lanes,
+                    "new_lanes": plan.new_lanes,
+                    "cost_uplift_pct": plan.cost_uplift_pct,
+                }
+                if final_booking:
+                    audit_payload["booking"] = final_booking
+
                 AuditLog.objects.create(
                     shipment=shipment,
                     reroute_plan=plan,
                     action="reroute_applied",
                     actor="agent",
-                    payload={
-                        "original_lanes": plan.original_lanes,
-                        "new_lanes": plan.new_lanes,
-                        "cost_uplift_pct": plan.cost_uplift_pct,
-                    },
-                    message=f"Reroute applied: {plan.cost_uplift_pct:.1f}% cost increase",
+                    payload=audit_payload,
+                    message=f"Reroute applied via {final_booking.get('carrier', 'unknown')}: {plan.cost_uplift_pct:.1f}% cost increase",
                 )
 
                 return {
@@ -272,6 +434,7 @@ def create_workflow():
     builder.add_node("assess", assess_node)
     builder.add_node("plan", plan_node)
     builder.add_node("gate", gate_node)
+    builder.add_node("logistics", logistics_node)
     builder.add_node("execute", execute_node)
 
     # Add edges
@@ -279,7 +442,8 @@ def create_workflow():
     builder.add_edge("ingest", "assess")
     builder.add_edge("assess", "plan")
     builder.add_edge("plan", "gate")
-    builder.add_edge("gate", "execute")
+    builder.add_edge("gate", "logistics")
+    builder.add_edge("logistics", "execute")
     builder.add_edge("execute", END)
 
     # Compile with checkpointer
@@ -313,12 +477,15 @@ def run_workflow(shipment_id: str, thread_id: Optional[str] = None) -> str:
         "shipment_id": shipment_id,
         "tracking_id": None,
         "risks": [],
+        "risk_score": 0,
         "reroute_plan_id": None,
         "plan_status": "pending_approval",
         "cost_uplift_pct": 0.0,
         "message": "Starting workflow",
         "requires_human_approval": False,
         "step": "ingest",
+        "quotes": [],
+        "final_booking": None,
     }
 
     # Stream the workflow

@@ -235,3 +235,63 @@ class AuditLog(models.Model):
 
     def __str__(self) -> str:
         return f"{self.action} at {self.timestamp:%Y-%m-%d %H:%M}"
+
+
+class CarrierQuote(models.Model):
+    """Represents a carrier quote received after reroute approval."""
+
+    STATUS_CHOICES = [
+        ("pending", "Pending Review"),
+        ("selected", "Selected"),
+        ("rejected", "Rejected"),
+        ("expired", "Expired"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    shipment = models.ForeignKey(Shipment, on_delete=models.CASCADE)
+    reroute_plan = models.ForeignKey(
+        ReroutePlan, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    carrier_name = models.CharField(max_length=100)
+    carrier_type = models.CharField(
+        max_length=50,
+        choices=[
+            ("express", "Express"),
+            ("standard", "Standard"),
+            ("economy", "Economy"),
+            ("freight", "Freight"),
+        ],
+        default="standard",
+    )
+    # Quote file reference (for OCR processing)
+    quote_file_name = models.CharField(max_length=255, blank=True)
+    quote_text = models.TextField(blank=True)  # Raw extracted text from PDF
+
+    # Extracted data from OCR
+    extracted_price = models.DecimalField(max_digits=12, decimal_places=2)
+    extracted_eta_days = models.IntegerField()
+    currency = models.CharField(max_length=3, default="USD")
+
+    # Trust signals
+    confidence_score = models.FloatField(default=1.0)  # OCR confidence
+    risk_score = models.IntegerField(default=0)  # Urgency score used for decision
+
+    # Selection state
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending")
+    is_recommended = models.BooleanField(default=False)
+
+    # Metadata
+    received_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["shipment", "status"]),
+            models.Index(fields=["carrier_name"]),
+            models.Index(fields=["received_at"]),
+        ]
+        ordering = ["-is_recommended", "extracted_price"]
+
+    def __str__(self) -> str:
+        return f"{self.carrier_name} - ${self.extracted_price} ({self.extracted_eta_days} days)"

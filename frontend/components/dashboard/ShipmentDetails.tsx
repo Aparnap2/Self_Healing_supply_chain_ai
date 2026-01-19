@@ -1,6 +1,8 @@
 "use client";
 
-import { Shipment, Lane, AuditLog } from "@/lib/api";
+import { useState, useEffect } from "react";
+import { Shipment, Lane, AuditLog, CarrierQuote, QuoteComparison } from "@/lib/api";
+import { api } from "@/lib/api";
 import {
   Sheet,
   SheetContent,
@@ -14,6 +16,8 @@ import { Badge } from "@/components/ui/badge";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Separator } from "@/components/ui/separator";
 import { Card, CardContent } from "@/components/ui/card";
+import { QuoteComparison as QuoteComparisonComponent } from "./QuoteComparison";
+import { Loader2 } from "lucide-react";
 
 interface ShipmentDetailsProps {
   shipment: Shipment | null;
@@ -30,6 +34,38 @@ export function ShipmentDetails({
   open,
   onOpenChange,
 }: ShipmentDetailsProps) {
+  const [quoteComparison, setQuoteComparison] = useState<QuoteComparison | null>(null);
+  const [quotesLoading, setQuotesLoading] = useState(false);
+  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
+
+  // Fetch quotes when shipment changes and sheet is open
+  useEffect(() => {
+    if (shipment && open) {
+      setQuotesLoading(true);
+      api.quotes
+        .comparison(shipment.id)
+        .then(setQuoteComparison)
+        .catch(console.error)
+        .finally(() => setQuotesLoading(false));
+    }
+  }, [shipment, open]);
+
+  const handleSelectQuote = async (quoteId: string) => {
+    setSelectedQuote(quoteId);
+    try {
+      await api.quotes.select(quoteId);
+      // Refresh the comparison
+      if (shipment) {
+        const updated = await api.quotes.comparison(shipment.id);
+        setQuoteComparison(updated);
+      }
+    } catch (error) {
+      console.error("Failed to select quote:", error);
+    } finally {
+      setSelectedQuote(null);
+    }
+  };
+
   if (!shipment) return null;
 
   const getStatusBadge = (status: string) => {
@@ -56,9 +92,10 @@ export function ShipmentDetails({
         </SheetHeader>
 
         <Tabs defaultValue="details" className="mt-4">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="details">Details</TabsTrigger>
             <TabsTrigger value="route">Route</TabsTrigger>
+            <TabsTrigger value="logistics">Logistics</TabsTrigger>
             <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
 
@@ -133,6 +170,31 @@ export function ShipmentDetails({
                 )}
               </div>
             </ScrollArea>
+          </TabsContent>
+
+          <TabsContent value="logistics" className="mt-4">
+            {quotesLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+              </div>
+            ) : quoteComparison && quoteComparison.quotes.length > 0 ? (
+              <QuoteComparisonComponent
+                comparison={quoteComparison}
+                onSelect={handleSelectQuote}
+                isLoading={!!selectedQuote}
+              />
+            ) : (
+              <Card>
+                <CardContent className="pt-6">
+                  <div className="text-center text-muted-foreground">
+                    <p className="mb-2">No carrier quotes available</p>
+                    <p className="text-sm">
+                      Quotes will appear here after a reroute is approved
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
           </TabsContent>
 
           <TabsContent value="history" className="mt-4">
