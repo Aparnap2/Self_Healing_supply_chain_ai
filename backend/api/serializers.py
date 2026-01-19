@@ -2,7 +2,7 @@
 Django REST Framework Serializers for Supply Chain API.
 """
 from rest_framework import serializers
-from backend.core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog, CarrierQuote
+from core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog, CarrierQuote
 
 
 class LocationSerializer(serializers.ModelSerializer):

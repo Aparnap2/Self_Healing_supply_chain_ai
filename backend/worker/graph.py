@@ -10,10 +10,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import interrupt, Command
 import structlog
 
-from backend.core.models import Shipment, RiskEvent, ReroutePlan, AuditLog, Lane, CarrierQuote
-from backend.worker.solver import RoutingSolver
-from backend.worker.agents import RiskNormalizer
-from backend.worker.tools.ocr import parse_quote_pdf, compare_quotes, ParsedQuote
+from core.models import Shipment, RiskEvent, ReroutePlan, AuditLog, Lane, CarrierQuote
+from worker.solver import RoutingSolver
+from worker.agents import RiskNormalizer
+from worker.tools.ocr import parse_quote_pdf, compare_quotes, ParsedQuote
 
 logger = structlog.get_logger(__name__)
 
