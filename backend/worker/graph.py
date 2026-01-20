@@ -66,7 +66,7 @@ def create_workflow():
             "message": "Data ingested successfully",
         }
 
-    async def assess_node(state: WorkflowState) -> WorkflowState:
+    def assess_node(state: WorkflowState) -> WorkflowState:
         """Assessment node: Classify risks using LLM."""
         logger.info("assessing_risks", shipment_id=state.get("shipment_id"))
 
@@ -193,9 +193,11 @@ def create_workflow():
             })
 
             # Resume will come through resume_workflow
+            # Normalize response to match expected status values
+            normalized_status = "approved" if response == "approve" else response if response else "pending_approval"
             return {
                 **state,
-                "plan_status": response if response else "pending_approval",
+                "plan_status": normalized_status,
                 "step": "logistics",
             }
 

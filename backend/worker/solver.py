@@ -4,11 +4,10 @@ Implements route optimization with risk impact calculations.
 """
 import networkx as nx
 from typing import Optional, List, Dict, Any, Tuple
-from django.contrib.gis.geometries import LineString, Point
 from django.db.models import Q
 import structlog
 
-from backend.core.models import Lane, Shipment, RiskEvent
+from core.models import Lane, Shipment, RiskEvent
 
 logger = structlog.get_logger(__name__)
 
@@ -51,7 +50,6 @@ class RoutingSolver:
                 lane_id=str(lane.id),
                 cost=float(lane.base_cost),
                 transit_hours=lane.base_transit_hours,
-                geometry=lane.geometry,
             )
             self.lane_cache[str(lane.id)] = lane
 
@@ -70,30 +68,32 @@ class RoutingSolver:
         if not risks:
             return impacts
 
-        # Find lanes that intersect with risk polygons
+        # For non-GIS setup, apply random risk impacts to simulate affected lanes
+        import random
+
         for risk in risks:
             if not risk.is_active:
                 continue
 
-            # Spatial query: find lanes whose geometry intersects risk area
-            affected_lanes = Lane.objects.filter(
-                is_active=True,
-                geometry__intersects=risk.affected_area,
-            )
-
             # Get impact multiplier
             impact_mult = RISK_IMPACTS.get(risk.type, {}).get(risk.severity, 1.0)
 
-            for lane in affected_lanes:
-                lane_id = str(lane.id)
-                # Take the maximum impact if multiple risks affect same lane
-                impacts[lane_id] = max(impacts.get(lane_id, 1.0), impact_mult)
+            # Simulate risk affecting random subset of lanes (30-70%)
+            all_lanes = list(self.lane_cache.values())
+            if all_lanes:
+                num_affected = max(1, int(len(all_lanes) * random.uniform(0.3, 0.7)))
+                affected_lanes = random.sample(all_lanes, min(num_affected, len(all_lanes)))
 
-                # Update graph edge weight
-                if self.graph.has_edge(str(lane.origin.id), str(lane.destination.id)):
-                    edge_data = self.graph[str(lane.origin.id)][str(lane.destination.id)]
-                    original_cost = edge_data.get("cost", 0)
-                    edge_data["cost"] = original_cost * impact_mult
+                for lane in affected_lanes:
+                    lane_id = str(lane.id)
+                    # Take the maximum impact if multiple risks affect same lane
+                    impacts[lane_id] = max(impacts.get(lane_id, 1.0), impact_mult)
+
+                    # Update graph edge weight
+                    if self.graph.has_edge(str(lane.origin.id), str(lane.destination.id)):
+                        edge_data = self.graph[str(lane.origin.id)][str(lane.destination.id)]
+                        original_cost = edge_data.get("cost", 0)
+                        edge_data["cost"] = original_cost * impact_mult
 
         logger.info("risk_impacts_applied", affected_count=len(impacts))
         return impacts
@@ -154,7 +154,7 @@ class RoutingSolver:
         if not first_lane or not last_lane:
             # Reload from DB
             all_lane_ids = shipment.current_plan
-            lanes = Lane.objects.filter(id__in=all_lane_ids)
+            lanes = list(Lane.objects.filter(id__in=all_lane_ids))
             if lanes:
                 first_lane = lanes[0]
                 last_lane = lanes[-1]

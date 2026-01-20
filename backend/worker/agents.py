@@ -6,13 +6,15 @@ from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.ollama import OllamaProvider
 import structlog
 
-from backend.core.models import RiskEvent
+from core.models import RiskEvent
 
 logger = structlog.get_logger(__name__)
 
-# Use OpenAI SDK compatible with Ollama's OpenAI-compatible API
+# Use Ollama's OpenAI-compatible API
 # Ollama runs at http://localhost:11434/v1
 LLM_MODEL = "qwen2.5-coder:3b"  # Using local Ollama model
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
@@ -39,10 +41,16 @@ class WeatherDataAgent:
     """Agent for analyzing weather data and classifying risks."""
 
     def __init__(self):
+        # Create Ollama provider with custom base URL
+        ollama_provider = OllamaProvider(base_url=OLLAMA_BASE_URL)
+        # Create model with Ollama provider
+        model = OpenAIChatModel(
+            model_name=LLM_MODEL,
+            provider=ollama_provider,
+        )
         self.agent = Agent(
-            f"openai:{LLM_MODEL}",
+            model,
             output_type=RiskAssessment,
-            base_url=OLLAMA_BASE_URL,
             system_prompt="""
             You are a supply chain risk analyst specializing in weather-related disruptions.
             Analyze the provided weather data and classify any potential risks to transportation.

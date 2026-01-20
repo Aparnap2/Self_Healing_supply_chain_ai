@@ -17,8 +17,8 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
 import django
 django.setup()
 
-from backend.core.models import Shipment
-from backend.worker.graph import run_workflow, resume_workflow, get_workflow
+from core.models import Shipment
+from worker.graph import run_workflow, resume_workflow, get_workflow
 import structlog
 
 logger = structlog.get_logger(__name__)

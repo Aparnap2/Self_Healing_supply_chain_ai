@@ -5,7 +5,7 @@ Creates 20 cities and 60 lanes connecting them.
 import random
 from datetime import datetime, timedelta
 from django.core.management.base import BaseCommand
-from backend.core.models import Location, Lane, Shipment, RiskEvent
+from core.models import Location, Lane, Shipment, RiskEvent
 import structlog
 
 logger = structlog.get_logger(__name__)

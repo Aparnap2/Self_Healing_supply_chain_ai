@@ -5,8 +5,8 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.utils import timezone
-from backend.core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog, CarrierQuote
-from backend.api.serializers import (
+from core.models import Location, Lane, Shipment, RiskEvent, ReroutePlan, AuditLog, CarrierQuote
+from api.serializers import (
     LocationSerializer,
     LaneSerializer,
     ShipmentSerializer,

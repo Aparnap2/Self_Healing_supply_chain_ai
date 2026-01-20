@@ -283,7 +283,7 @@ class CarrierQuote(models.Model):
     # Metadata
     received_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(null=True, blank=True)
-    notes = models.TextField(blank=True)
+    notes = models.TextField(null=True, blank=True)
 
     class Meta:
         indexes = [

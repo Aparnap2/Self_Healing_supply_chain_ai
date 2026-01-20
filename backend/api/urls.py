@@ -2,7 +2,7 @@
 URL Configuration for Supply Chain API.
 """
 from rest_framework.routers import DefaultRouter
-from backend.api.views import (
+from api.views import (
     LocationViewSet,
     LaneViewSet,
     ShipmentViewSet,
